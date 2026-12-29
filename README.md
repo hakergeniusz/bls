@@ -70,7 +70,7 @@ and copied source stays explicit.
 
 `tests/bls_tests.blood` covers path helpers, glob matching, size formatting,
 permissions/octal output, sorting, grid layout, quoting and Unicode display
-widths. 9/9 unit tests pass with Blood 0.0.26, and the 35-case differential
+widths. 14/14 unit tests pass with Blood 0.0.26, and the 35-case differential
 parity script passes against eza 0.23.5.
 
 ## License

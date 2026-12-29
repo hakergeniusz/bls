@@ -104,3 +104,66 @@ test "grid column widths respect across layout" {
     assert across.len() >= 2u64
     assert down[0u64] >= 8u64
 }
+
+test "cli parser handles short clusters, long options and errors" {
+    let (opts, status, message) = parse_args(["-la", "--width=42", "-s", "size", "-r", "--time-style=long-iso", "-I", "*.tmp|*.log", "src"])
+    assert status == 0u8 && message.is_empty()
+    assert opts.long && opts.all == 1u64 && opts.width == 42u64
+    assert opts.sort == 6u8 && opts.reverse
+    assert opts.time_style == 2u8
+    assert opts.ignore_globs.len() == 2u64
+    assert opts.paths.len() == 1u64 && opts.paths[0u64] == "src"
+    let (o2, st2, _) = parse_args(["--color=never", "--classify=always", "--sort=ext", "-T", "-L", "2", "."])
+    assert st2 == 0u8 && o2.color == 2u8 && o2.classify == 1u8
+    assert o2.sort == 4u8 && o2.tree && o2.level == 2u64
+    let (_, st3, _) = parse_args(["--no-such-flag"])
+    assert st3 == 2u8
+}
+
+test "sorting covers dotfiles, extension, type, inode and none" {
+    let items: Vec<Entry> = []
+    items.push(Entry { name: "b.RS", size: 5i64, inode: 30u64, modified: std.time.Timestamp { ns: 10i64 } })
+    items.push(Entry { name: "a.txt", size: 7i64, inode: 10u64, modified: std.time.Timestamp { ns: 20i64 } })
+    items.push(Entry { name: ".hidden", size: 1i64, inode: 20u64 })
+    let by_dot = sort_entries(items, Options { sort: 2u8 })
+    assert by_dot[0u64].name == "a.txt" && by_dot[1u64].name == "b.RS"
+    assert by_dot[2u64].name == ".hidden"
+    let by_ext = sort_entries(items, Options { sort: 4u8 })
+    assert by_ext[2u64].name == "a.txt"
+    let by_date = sort_entries(items, Options { sort: 7u8, reverse: true })
+    assert by_date[0u64].name == "a.txt"
+    let by_inode = sort_entries(items, Options { sort: 11u8 })
+    assert by_inode[0u64].name == "a.txt"
+    let by_none = sort_entries(items, Options { sort: 13u8 })
+    assert by_none[0u64].name == "b.RS"
+    let by_none_rev = sort_entries(items, Options { sort: 13u8, reverse: true })
+    assert by_none_rev[0u64].name == ".hidden"
+}
+
+test "time helpers, type characters and single-quote escaping" {
+    assert format_zone_offset(0i64) == "+0000"
+    assert format_zone_offset(3600i64) == "+0100"
+    assert format_zone_offset(-19800i64) == "-0530"
+    let old = std.time.Timestamp { ns: 0i64 }
+    let now = std.time.Timestamp { ns: 300_000_000_000i64 }
+    assert format_relative(old, now) == "5 minutes ago"
+    assert mode_type_char(0o644u16, 3u64) == "."
+    assert mode_type_char(0o10644u16, 3u64) == "p"
+    assert mode_type_char(0o60644u16, 3u64) == "b"
+    assert mode_type_char(0o140644u16, 3u64) == "s"
+    assert quote_name("it's a file", false) == "'it'\\''s a file'"
+}
+
+test "grid rejects a trailing empty column" {
+    let widths: Vec<u64> = [9u64, 7u64, 6u64, 3u64, 7u64, 9u64, 13u64, 4u64, 16u64]
+    let cols = grid_columns(widths, 40u64, 2u64, false)
+    assert cols.len() == 3u64
+    assert cols[0u64] == 9u64 && cols[1u64] == 9u64 && cols[2u64] == 16u64
+}
+
+test "display width covers combining marks, emoji and controls" {
+    assert display_width("a\u{0301}b") == 2u64
+    assert display_width("🙂") == 2u64
+    assert display_width("a\u{0000}b") == 2u64
+    assert display_width("") == 0u64
+}
