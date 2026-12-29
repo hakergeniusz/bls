@@ -75,5 +75,5 @@ parity script passes against eza 0.23.5.
 
 ## License
 
-MITNC-1.0 (see `LICENSE`). This is an independent Blood implementation; eza
+MIT (see `LICENSE`). This is an independent Blood implementation; eza
 itself is EUPL-1.2 and upstream was used only as a behavioral/CLI reference.
