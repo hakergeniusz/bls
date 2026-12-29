@@ -446,6 +446,10 @@ priv fn color_on(opts: Options, tty: bool) -> bool {
     tty
 }
 
+fn wants_icons(opts: Options) -> bool {
+    opts.icons == 1u8 || (opts.icons == 0u8 && opts.tty)
+}
+
 priv fn icons_on(opts: Options, tty: bool) -> bool {
     if opts.icons == 1u8 { return true }
     if opts.icons == 2u8 { return false }
@@ -576,22 +580,27 @@ fn read_entry(path: str, name: str, opts: Options) -> Option<Entry> needs { std.
         modified: st.modified,
         changed: st.changed,
     }
+    let need_link_meta = opts.group_dirs_first || opts.group_dirs_last || classify_on(opts, opts.tty) || wants_icons(opts)
     match st.kind {
         .Symlink => {
             if !opts.dereference {
                 let target = try { std.sys.Fs.read_link(path)? } catch { std.sys.IoError { .. } => "" }
                 e.target = target
-                let followed = try { std.os.stat_bytes(std.bytes.of_str(path.clone()))? } catch { std.os.Errno { .. } => std.sys.CStat { words: [0i64; 18] } }
-                let tst = std.sys.stat_meta(followed)
-                if tst.kind is .Dir { e.target_is_dir = true }
-                if tst.kind is .File && (std.sys.stat_mode(followed).to_u64() & 0o111u64) != 0u64 {
-                    e.target_is_exec = true
+                if need_link_meta {
+                    let followed = try { std.os.stat_bytes(std.bytes.of_str(path.clone()))? } catch { std.os.Errno { .. } => std.sys.CStat { words: [0i64; 18] } }
+                    let tst = std.sys.stat_meta(followed)
+                    if tst.kind is .Dir { e.target_is_dir = true }
+                    if tst.kind is .File && (std.sys.stat_mode(followed).to_u64() & 0o111u64) != 0u64 {
+                        e.target_is_exec = true
+                    }
                 }
             }
         }
         .Dir => {
-            let kids = try { std.sys.Fs.list(path)? } catch { std.sys.IoError { .. } => [] }
-            if kids.len() == 0u64 { e.empty_dir = true }
+            if wants_icons(opts) {
+                let kids = try { std.sys.Fs.list(path)? } catch { std.sys.IoError { .. } => [] }
+                if kids.len() == 0u64 { e.empty_dir = true }
+            }
         }
         _ => ()
     }
@@ -608,55 +617,57 @@ fn is_dirish(e: Entry) -> bool {
     e.kind == 1u64 || e.target_is_dir
 }
 
-fn cmp_name(a: str, b: str, mode: u8) -> i64 {
-    let aa = if mode == 1u8 || mode == 3u8 { a.clone() } else { lower_owned(a) }
-    let bb = if mode == 1u8 || mode == 3u8 { b.clone() } else { lower_owned(b) }
-    let ab: [u8] = aa
-    let bbb: [u8] = bb
-    let n = if ab.len() < bbb.len() { ab.len() } else { bbb.len() }
-    let i: u64 = 0u64
-    while i < n {
-        if ab[i] < bbb[i] { return -1i64 }
-        if ab[i] > bbb[i] { return 1i64 }
-        i += 1u64
-    }
-    if ab.len() < bbb.len() { return -1i64 }
-    if ab.len() > bbb.len() { return 1i64 }
-    // Stable tie-break on the original spelling.
-    let ao: [u8] = a
-    let bo: [u8] = b
-    let m = if ao.len() < bo.len() { ao.len() } else { bo.len() }
-    let k: u64 = 0u64
-    while k < m {
-        if ao[k] < bo[k] { return -1i64 }
-        if ao[k] > bo[k] { return 1i64 }
-        k += 1u64
-    }
-    if ao.len() < bo.len() { -1i64 } else if ao.len() > bo.len() { 1i64 } else { 0i64 }
+fn ascii_lower_byte(b: u8) -> u8 {
+    if b >= 65u8 && b <= 90u8 { b + 32u8 } else { b }
 }
 
-fn before(a: Entry, b: Entry, opts: Options) -> bool {
+fn cmp_name(a: str, b: str, mode: u8) -> i64 {
+    let ab: [u8] = a
+    let bb: [u8] = b
+    let case_sensitive = mode == 1u8 || mode == 3u8
+    let n = if ab.len() < bb.len() { ab.len() } else { bb.len() }
+    let i: u64 = 0u64
+    while i < n {
+        let ac = if case_sensitive { ab[i] } else { ascii_lower_byte(ab[i]) }
+        let bc = if case_sensitive { bb[i] } else { ascii_lower_byte(bb[i]) }
+        if ac < bc { return -1i64 }
+        if ac > bc { return 1i64 }
+        i += 1u64
+    }
+    if ab.len() < bb.len() { return -1i64 }
+    if ab.len() > bb.len() { return 1i64 }
+    // Stable tie-break on the original spelling.
+    let k: u64 = 0u64
+    while k < n {
+        if ab[k] < bb[k] { return -1i64 }
+        if ab[k] > bb[k] { return 1i64 }
+        k += 1u64
+    }
+    0i64
+}
+
+fn ordering_of(cmp: i64) -> Ordering {
+    if cmp < 0i64 { Ordering.Less } else if cmp > 0i64 { Ordering.Greater } else { Ordering.Equal }
+}
+
+fn compare_entries(a: Entry, b: Entry, opts: Options) -> Ordering {
     let ad = is_dirish(a)
     let bd = is_dirish(b)
-    if opts.group_dirs_first && ad != bd { return ad }
-    if opts.group_dirs_last && ad != bd { return bd }
+    if opts.group_dirs_first && ad != bd { return if ad { Ordering.Less } else { Ordering.Greater } }
+    if opts.group_dirs_last && ad != bd { return if bd { Ordering.Less } else { Ordering.Greater } }
     let cmp: i64 = 0i64
     if opts.sort == 6u8 {
         if a.size != b.size { cmp = if a.size < b.size { -1i64 } else { 1i64 } }
         else { cmp = cmp_name(a.name, b.name, 0u8) }
     } else if opts.sort == 7u8 {
-        if a.modified != b.modified {
-            // Timestamp ordering is ns; negative timestamps compare via Show fallback is avoided by fields.
-            let as = "${a.modified}"
-            let bs = "${b.modified}"
-            if as < bs { cmp = -1i64 } else if as > bs { cmp = 1i64 }
-        } else { cmp = cmp_name(a.name, b.name, 0u8) }
+        let an = a.modified.ns
+        let bn = b.modified.ns
+        if an != bn { cmp = if an < bn { -1i64 } else { 1i64 } }
+        else { cmp = cmp_name(a.name, b.name, 0u8) }
     } else if opts.sort == 8u8 || opts.sort == 9u8 || opts.sort == 10u8 {
-        let at = if opts.sort == 9u8 { a.changed } else { a.modified }
-        let bt = if opts.sort == 9u8 { b.changed } else { b.modified }
-        let as = "${at}"
-        let bs = "${bt}"
-        if as < bs { cmp = -1i64 } else if as > bs { cmp = 1i64 }
+        let an = if opts.sort == 9u8 { a.changed.ns } else { a.modified.ns }
+        let bn = if opts.sort == 9u8 { b.changed.ns } else { b.modified.ns }
+        if an != bn { cmp = if an < bn { -1i64 } else { 1i64 } }
         else { cmp = cmp_name(a.name, b.name, 0u8) }
     } else if opts.sort == 11u8 {
         if a.inode != b.inode { cmp = if a.inode < b.inode { -1i64 } else { 1i64 } }
@@ -672,7 +683,6 @@ fn before(a: Entry, b: Entry, opts: Options) -> bool {
         cmp = cmp_name(ae, be, if opts.sort == 5u8 { 1u8 } else { 0u8 })
         if cmp == 0i64 { cmp = cmp_name(a.name, b.name, 0u8) }
     } else if opts.sort == 2u8 {
-        // .name keeps dotfiles grouped last, then case-insensitive name.
         let adot = a.name.starts_with(".")
         let bdot = b.name.starts_with(".")
         if adot != bdot { cmp = if adot { 1i64 } else { -1i64 } }
@@ -685,8 +695,8 @@ fn before(a: Entry, b: Entry, opts: Options) -> bool {
     } else {
         cmp = cmp_name(a.name, b.name, if opts.sort == 1u8 { 1u8 } else { 0u8 })
     }
-    if opts.reverse { return cmp > 0i64 }
-    cmp < 0i64
+    if opts.reverse { cmp = -cmp }
+    ordering_of(cmp)
 }
 
 pub fn sort_entries(items: Vec<Entry>, opts: Options) -> Vec<Entry> {
@@ -696,21 +706,14 @@ pub fn sort_entries(items: Vec<Entry>, opts: Options) -> Vec<Entry> {
         if opts.reverse { v.reverse() }
         return v
     }
-    let swapped = true
-    while swapped {
-        swapped = false
-        let j: u64 = 0u64
-        while j + 1u64 < v.len() {
-            if before(v[j + 1u64], v[j], opts) {
-                let tmp = v[j].clone()
-                v[j] = v[j + 1u64].clone()
-                v[j + 1u64] = tmp
-                swapped = true
-            }
-            j += 1u64
-        }
-    }
+    v.sort_by({ (a: Entry, b: Entry) -> Ordering => compare_entries(a, b, opts) })
     v
+}
+
+fn simple_listing(opts: Options) -> bool {
+    let meta_sort = opts.sort == 6u8 || opts.sort == 7u8 || opts.sort == 8u8 || opts.sort == 9u8 || opts.sort == 10u8 || opts.sort == 11u8
+    !color_on(opts, opts.tty) && !opts.long && !classify_on(opts, opts.tty) && !wants_icons(opts)
+        && !opts.group_dirs_first && !opts.group_dirs_last && !opts.dereference && !meta_sort
 }
 
 fn collect_dir(dir: str, opts: Options, depth: u64, ancestors: Vec<str>) -> Vec<Entry> needs { std.sys.Fs, std.os.Libc } {
@@ -723,6 +726,27 @@ fn collect_dir(dir: str, opts: Options, depth: u64, ancestors: Vec<str>) -> Vec<
         if is_ignored(opts, name) { continue }
         if maybe_ignored_git(patterns.clone(), name) { continue }
         let full = std.path.join(dir, name.clone())
+        if simple_listing(opts) {
+            let kind = match de.kind {
+                .Dir => 1u64,
+                .Symlink => 2u64,
+                .File => 0u64,
+                _ => 3u64,
+            }
+            let e = Entry { path: full.clone(), name: name.clone(), kind }
+            if kind == 2u64 {
+                e.target = try { std.sys.Fs.read_link(full)? } catch { std.sys.IoError { .. } => "" }
+            }
+            let isdir = kind == 1u64
+            if opts.only_dirs && !isdir { continue }
+            if opts.only_files && isdir { continue }
+            if opts.no_symlinks && kind == 2u64 { continue }
+            if opts.only_dirs || opts.only_files {
+                if kind == 2u64 && !opts.show_symlinks { continue }
+            }
+            out.push(e)
+            continue
+        }
         let ent = read_entry(full.clone(), name.clone(), opts)
         if ent is .Some(e) {
             let isdir = e.kind == 1u64
@@ -1238,8 +1262,8 @@ fn render_grid(items: Vec<Entry>, opts: Options, color: bool, icons: bool, class
         while c < cols {
             let idx = if opts.across { r * cols + c } else { c * rows + r }
             if idx < n {
-                out_s = "${out_s}${names[idx]}"
-                let w = display_width(render_name(items[idx], opts, false, icons, classify, false))
+                out_s.push(names[idx].clone())
+                let w = widths[idx]
                 let target = cols_widths[c]
                 let next_exists = if opts.across { r * cols + c + 1u64 < n } else { (c + 1u64) * rows + r < n }
                 if c + 1u64 < cols && next_exists {
@@ -1259,7 +1283,8 @@ fn render_grid(items: Vec<Entry>, opts: Options, color: bool, icons: bool, class
 fn render_oneline(items: Vec<Entry>, opts: Options, color: bool, icons: bool, classify: bool) -> str {
     let out_s = ""
     for e in items {
-        out_s = "${out_s}${render_name(e, opts, color, icons, classify, true)}\n"
+        out_s.push(render_name(e, opts, color, icons, classify, true))
+        out_s.push("\n")
     }
     out_s
 }
