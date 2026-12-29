@@ -1,0 +1,88 @@
+namespace eza_blood
+
+fn mk(name: str, size: i64) -> Entry {
+    Entry { name: name.clone(), size: size }
+}
+
+fn dir_entry(name: str) -> Entry {
+    Entry { name: name.clone(), kind: 1u64 }
+}
+
+test "basename and parent_dir handle trailing slashes and root" {
+    assert basename("/tmp/a.txt") == "a.txt"
+    assert basename("/tmp/dir/") == "dir"
+    assert parent_dir("/tmp/a.txt") == "/tmp"
+    assert parent_dir("/a") == "/"
+    assert parent_dir("a") == "."
+}
+
+test "ignore globs match simple wildcards" {
+    assert match_glob("*.rs", "main.rs")
+    assert match_glob("foo?.txt", "foo1.txt")
+    assert !match_glob("*.rs", "main.py")
+    assert match_glob("target*", "target")
+    assert match_glob("*test*", "pre_test_post")
+}
+
+test "size formatting covers decimal, binary and raw byte modes" {
+    assert format_size(12i64, false, false) == "12"
+    assert format_size(12i64, false, true) == "12"
+    assert format_size(1500i64, false, false) == "1.5k"
+    assert format_size(1536i64, true, false) == "1.5Ki"
+    assert format_size(1024i64 * 1024i64, true, false) == "1Mi"
+    assert format_size(-1i64, false, false) == "-"
+}
+
+test "permission strings and octal output match eza style" {
+    assert format_permissions(0o644u16, 0u64) == ".rw-r--r--"
+    assert format_permissions(0o755u16, 0u64) == ".rwxr-xr-x"
+    assert format_permissions(0o755u16, 1u64) == "drwxr-xr-x"
+    assert format_permissions(0o777u16, 2u64) == "lrwxrwxrwx"
+    assert format_permissions(0o4755u16, 0u64) == ".rwsr-xr-x"
+    assert format_permissions(0o1777u16, 1u64) == "drwxrwxrwt"
+    assert octal_permissions(0o644u16) == "00644"
+    assert octal_permissions(0o4755u16) == "04755"
+}
+
+test "sorting handles size, reverse and directory grouping" {
+    let items: Vec<Entry> = []
+    items.push(mk("b.txt", 20i64))
+    items.push(dir_entry("zdir"))
+    items.push(mk("a.txt", 10i64))
+    let opts = Options { sort: 6u8 }
+    let sorted = sort_entries(items, opts)
+    assert sorted.len() == 3u64
+    assert sorted[0u64].name == "zdir"
+    assert sorted[1u64].name == "a.txt"
+    assert sorted[2u64].name == "b.txt"
+
+    let opts2 = Options { sort: 6u8, reverse: true }
+    let rev = sort_entries(items, opts2)
+    assert rev[0u64].name == "b.txt"
+    assert rev[2u64].name == "zdir"
+
+    let files: Vec<Entry> = []
+    files.push(mk("b.txt", 20i64))
+    files.push(mk("a.txt", 10i64))
+    let opts3 = Options { sort: 0u8, group_dirs_first: true }
+    files.push(dir_entry("zdir"))
+    let grouped = sort_entries(files, opts3)
+    assert grouped[0u64].name == "zdir"
+    assert grouped[1u64].name == "a.txt"
+}
+
+test "grid column widths fit the requested width" {
+    let widths: Vec<u64> = [3u64, 5u64, 4u64]
+    let cols = grid_columns(widths, 20u64, 2u64)
+    assert cols.len() == 3u64
+    assert cols[0u64] == 3u64 && cols[1u64] == 5u64 && cols[2u64] == 4u64
+    let narrow = grid_columns(widths, 8u64, 2u64)
+    assert narrow.len() == 1u64
+}
+
+test "display width handles ascii, combining marks and wide glyphs" {
+    assert display_width("abc") == 3u64
+    assert display_width("e\u{0301}") == 1u64
+    assert display_width("界") == 2u64
+    assert display_width("\u{f115}") == 1u64
+}
