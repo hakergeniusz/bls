@@ -1,4 +1,4 @@
-# eza_blood
+# bls
 
 A native [Blood](https://github.com/anomalyco/blood) rewrite of
 [eza](https://github.com/eza-community/eza), started as a clean-room local
@@ -14,8 +14,8 @@ Requires Blood 0.0.26.
 ```sh
 blood check
 blood test --release
-blood build --release eza_blood.main -o eza-blood
-./eza-blood --help
+blood build --release bls.main -o bls
+./bls --help
 ```
 
 ## Implemented in the first milestone

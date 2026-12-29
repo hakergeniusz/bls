@@ -1,5 +1,5 @@
-/// eza_blood - a native Blood rewrite of eza, started from the core ls feature set.
-namespace eza_blood
+/// bls - a native Blood rewrite of eza, started from the core ls feature set.
+namespace bls
 
 const VERSION: str = "0.1.0"
 const ESC: str = "\u{1b}"
@@ -216,8 +216,8 @@ fn add_time_field(mut opts: Options, f: u8) {
 }
 
 priv fn print_help() needs { std.sys.Stdio } {
-    out("eza_blood - a modern replacement for ls (Blood rewrite)\n\n")
-    out("Usage: eza_blood [OPTIONS] [FILE]...\n\n")
+    out("bls - a modern replacement for ls (Blood rewrite)\n\n")
+    out("Usage: bls [OPTIONS] [FILE]...\n\n")
     out("Layout: -1/--oneline  -l/--long  -G/--grid  -x/--across  -R/--recurse  -T/--tree  -L/--level N  -w/--width N\n")
     out("Filter: -a/--all  -A/--almost-all  -d/--treat-dirs-as-files  -D/--only-dirs  -f/--only-files\n")
     out("        -I/--ignore-glob GLOBS  --git-ignore  --no-symlinks  --show-symlinks\n")
@@ -231,7 +231,7 @@ priv fn print_help() needs { std.sys.Stdio } {
 }
 
 priv fn fail_arg(msg: str) -> u8 needs { std.sys.Stdio } {
-    err("eza_blood: ${msg}")
+    err("bls: ${msg}")
     2u8
 }
 
@@ -1224,7 +1224,7 @@ fn run_listing(paths: Vec<str>, opts: Options, color: bool, icons: bool, classif
         } else {
             let ent = read_entry(clean.clone(), input.clone(), opts)
             if ent is .None {
-                err("eza_blood: '${input}': No such file or directory")
+                err("bls: '${input}': No such file or directory")
                 continue
             }
             let items: Vec<Entry> = []
@@ -1287,11 +1287,11 @@ pub fn main() -> u8 needs { std.sys.Host, std.os.Libc } {
         return 0u8
     }
     if status == 11u8 {
-        out("eza_blood ${VERSION}\n")
+        out("bls ${VERSION}\n")
         return 0u8
     }
     if status != 0u8 {
-        err("eza_blood: ${message}")
+        err("bls: ${message}")
         return status
     }
     if opts.width == 0u64 {

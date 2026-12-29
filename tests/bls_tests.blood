@@ -1,4 +1,4 @@
-namespace eza_blood
+namespace bls
 
 fn mk(name: str, size: i64) -> Entry {
     Entry { name: name.clone(), size: size }
