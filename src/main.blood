@@ -51,6 +51,7 @@ pub struct Options {
     pub no_time: bool = false,
     pub no_git: bool = false,
     pub stdin: bool = false,
+    pub tty: bool = false,
     pub paths: Vec<str> = [],
 }
 
@@ -69,6 +70,9 @@ pub struct Entry {
     pub changed: std.time.Timestamp = std.time.Timestamp { ns: 0 },
     pub target: str = "",
     pub executable: bool = false,
+    pub target_is_dir: bool = false,
+    pub target_is_exec: bool = false,
+    pub empty_dir: bool = false,
 }
 
 pub struct IdName {
@@ -577,7 +581,17 @@ fn read_entry(path: str, name: str, opts: Options) -> Option<Entry> needs { std.
             if !opts.dereference {
                 let target = try { std.sys.Fs.read_link(path)? } catch { std.sys.IoError { .. } => "" }
                 e.target = target
+                let followed = try { std.os.stat_bytes(std.bytes.of_str(path.clone()))? } catch { std.os.Errno { .. } => std.sys.CStat { words: [0i64; 18] } }
+                let tst = std.sys.stat_meta(followed)
+                if tst.kind is .Dir { e.target_is_dir = true }
+                if tst.kind is .File && (std.sys.stat_mode(followed).to_u64() & 0o111u64) != 0u64 {
+                    e.target_is_exec = true
+                }
             }
+        }
+        .Dir => {
+            let kids = try { std.sys.Fs.list(path)? } catch { std.sys.IoError { .. } => [] }
+            if kids.len() == 0u64 { e.empty_dir = true }
         }
         _ => ()
     }
@@ -588,6 +602,10 @@ fn read_entry(path: str, name: str, opts: Options) -> Option<Entry> needs { std.
 
 fn is_dir_entry(e: Entry) -> bool {
     e.kind == 1u64
+}
+
+fn is_dirish(e: Entry) -> bool {
+    e.kind == 1u64 || e.target_is_dir
 }
 
 fn cmp_name(a: str, b: str, mode: u8) -> i64 {
@@ -618,8 +636,8 @@ fn cmp_name(a: str, b: str, mode: u8) -> i64 {
 }
 
 fn before(a: Entry, b: Entry, opts: Options) -> bool {
-    let ad = a.kind == 1u64
-    let bd = b.kind == 1u64
+    let ad = is_dirish(a)
+    let bd = is_dirish(b)
     if opts.group_dirs_first && ad != bd { return ad }
     if opts.group_dirs_last && ad != bd { return bd }
     let cmp: i64 = 0i64
@@ -798,18 +816,24 @@ pub fn octal_permissions(mode: u16) -> str {
     let d1 = (m / 0o100u64) % 8u64
     let d2 = (m / 0o10u64) % 8u64
     let d3 = m % 8u64
-    // eza prints a leading file-type marker then the four octal permission digits.
-    "0${d0}${d1}${d2}${d3}".clone()
+    "${d0}${d1}${d2}${d3}".clone()
 }
 
 fn icon_for(e: Entry) -> str {
-    if e.kind == 1u64 { return "\u{f115}" }
-    if e.kind == 2u64 { return "\u{f0c1}" }
+    if e.kind == 1u64 {
+        if e.empty_dir { return "\u{f115}" }
+        return "\u{e5ff}"
+    }
+    if e.kind == 2u64 {
+        if e.target_is_dir { return "\u{e5ff}" }
+        return "\u{f086f}"
+    }
     if e.kind == 3u64 { return "\u{f489}" }
     let ext = ext_of(e.name)
     if ext == "txt" || ext == "md" || ext == "log" { return "\u{f15c}" }
     if ext == "sh" || ext == "bash" || ext == "zsh" { return "\u{f489}" }
-    if ext == "rs" || ext == "blood" { return "\u{e7a8}" }
+    if ext == "rs" { return "\u{e68b}" }
+    if ext == "blood" { return "\u{e7a8}" }
     if ext == "py" { return "\u{e606}" }
     if ext == "js" || ext == "ts" || ext == "json" { return "\u{e60c}" }
     if ext == "html" || ext == "xml" { return "\u{e60e}" }
@@ -817,7 +841,7 @@ fn icon_for(e: Entry) -> str {
     if ext == "toml" || ext == "yaml" || ext == "yml" { return "\u{e615}" }
     if ext == "png" || ext == "jpg" || ext == "jpeg" || ext == "gif" || ext == "svg" { return "\u{f1c5}" }
     if ext == "zip" || ext == "gz" || ext == "xz" || ext == "zst" || ext == "tar" { return "\u{f1c6}" }
-    "\u{f15b}"
+    "\u{f086f}"
 }
 
 fn color_for(e: Entry) -> str {
@@ -828,13 +852,13 @@ fn color_for(e: Entry) -> str {
     let ext = ext_of(e.name)
     if ext == "png" || ext == "jpg" || ext == "jpeg" || ext == "gif" || ext == "svg" || ext == "webp" { return "35" }
     if ext == "zip" || ext == "gz" || ext == "xz" || ext == "zst" || ext == "tar" || ext == "7z" { return "31" }
-    if ext == "rs" || ext == "blood" || ext == "c" || ext == "h" || ext == "py" || ext == "go" || ext == "js" || ext == "ts" { return "33" }
+    if ext == "rs" || ext == "blood" || ext == "c" || ext == "h" || ext == "py" || ext == "go" || ext == "js" || ext == "ts" { return "1;33" }
     ""
 }
 
 fn classify_suffix(e: Entry) -> str {
     if e.kind == 1u64 { return "/" }
-    if e.kind == 2u64 { return "@" }
+    if e.kind == 2u64 { return "" }
     if e.executable { return "*" }
     if e.kind == 3u64 {
         let fmt = e.mode.to_u64() & 0xf000u64
@@ -882,54 +906,113 @@ fn pad_left(s: str, width: u64) -> str {
     out_s
 }
 
+fn format_zone_offset(seconds: i64) -> str {
+    let sign = if seconds < 0i64 { "-" } else { "+" }
+    let a = if seconds < 0i64 { -seconds } else { seconds }
+    let hh = a / 3600i64
+    let mm = (a % 3600i64) / 60i64
+    let h1 = hh / 10i64
+    let h2 = hh % 10i64
+    let m1 = mm / 10i64
+    let m2 = mm % 10i64
+    "${sign}${h1}${h2}${m1}${m2}"
+}
+
+fn format_relative(ts: std.time.Timestamp, now: std.time.Timestamp) -> str {
+    let diff = now.ns - ts.ns
+    let future = diff < 0i64
+    let d = if future { -diff } else { diff }
+    let secs = d / 1_000_000_000i64
+    let body = if secs < 60i64 { "now".clone() }
+        else if secs < 3600i64 { "${secs / 60i64} minutes ago" }
+        else if secs < 86400i64 { "${secs / 3600i64} hours ago" }
+        else if secs < 86400i64 * 30i64 { "${secs / 86400i64} days ago" }
+        else if secs < 86400i64 * 365i64 { "${secs / (86400i64 * 30i64)} months ago" }
+        else { "${secs / (86400i64 * 365i64)} years ago" }
+    if future { return body.replace(" ago", "") }
+    body
+}
+
 fn format_time(ts: std.time.Timestamp, opts: Options, now: std.time.Timestamp) -> str needs { std.sys.Clock } {
     let dt = try { std.time.local(ts)? } catch { std.sys.IoError { .. } => return "".clone() }
     if opts.time_style == 5u8 {
         return std.time.format_civil(dt, opts.time_custom)
     }
-    let iso = "${dt}"
-    if opts.time_style == 3u8 {
-        return iso.replace("T", " ")
-    }
-    let date = iso[0u64..10u64].clone()
-    let hm = iso[11u64..16u64].clone()
-    if opts.time_style == 2u8 { return "${date} ${hm}" }
-    if opts.time_style == 1u8 { return "${date[5u64..10u64]} ${hm}" }
     if opts.time_style == 4u8 {
-        // Relative timestamps are planned; fall back to the default calendar form for now.
-        let month = iso[5u64..7u64]
-        let day = iso[8u64..10u64]
-        let mon = match month {
-            "01" => "Jan", "02" => "Feb", "03" => "Mar", "04" => "Apr",
-            "05" => "May", "06" => "Jun", "07" => "Jul", "08" => "Aug",
-            "09" => "Sep", "10" => "Oct", "11" => "Nov", "12" => "Dec", _ => "???",
-        }
-        return "${mon} ${day} ${hm}"
+        return format_relative(ts, now)
     }
-    let month = iso[5u64..7u64]
-    let day = iso[8u64..10u64]
-    let mon = match month {
-        "01" => "Jan", "02" => "Feb", "03" => "Mar", "04" => "Apr",
-        "05" => "May", "06" => "Jun", "07" => "Jul", "08" => "Aug",
-        "09" => "Sep", "10" => "Oct", "11" => "Nov", "12" => "Dec", _ => "???",
+    if opts.time_style == 3u8 {
+        let base = std.time.format_civil(dt, "%Y-%m-%d %H:%M:%S.%N")
+        let off = try { std.sys.Clock.zone_offset(ts)? } catch { std.sys.IoError { .. } => 0i64 }
+        return "${base} ${format_zone_offset(off)}"
     }
-    let now_iso = "${std.time.utc(now)}"
-    if iso[0u64..4u64] == now_iso[0u64..4u64] {
-        return "${mon} ${day} ${hm}"
+    if opts.time_style == 2u8 {
+        return std.time.format_civil(dt, "%Y-%m-%d %H:%M")
     }
-    "${mon} ${day}  ${date[0u64..4u64]}"
+    if opts.time_style == 1u8 {
+        return std.time.format_civil(dt, "%m-%d %H:%M")
+    }
+    let year = std.time.format_civil(dt, "%Y")
+    let now_year = std.time.format_civil(std.time.utc(now), "%Y")
+    if year == now_year {
+        return std.time.format_civil(dt, "%e %b %H:%M")
+    }
+    std.time.format_civil(dt, "%e %b  %Y")
 }
 
-fn render_name(e: Entry, opts: Options, color: bool, icons: bool, classify: bool) -> str {
-    let shown = if opts.absolute > 0u8 { e.path.clone() } else { e.name.clone() }
-    let s = ""
-    if icons { s = "${icon_for(e)} ${shown}" } else { s = shown }
-    if classify { s = "${s}${classify_suffix(e)}" }
+fn needs_quote(name: str) -> bool {
+    let b: [u8] = name
+    let i: u64 = 0u64
+    while i < b.len() {
+        let c = b[i]
+        if c <= 32u8 || c == 39u8 || c == 34u8 || c == 92u8 || c == 36u8 || c == 96u8 || c == 42u8 || c == 63u8 || c == 91u8 || c == 93u8 || c == 123u8 || c == 125u8 || c == 40u8 || c == 41u8 || c == 124u8 || c == 38u8 || c == 59u8 || c == 60u8 || c == 62u8 || c == 33u8 || c == 35u8 || c == 126u8 {
+            return true
+        }
+        i += 1u64
+    }
+    false
+}
+
+fn quote_name(name: str, no_quotes: bool) -> str {
+    if no_quotes || !needs_quote(name) { return name.clone() }
+    let body = name.replace("'", "'\\''")
+    "'${body}'"
+}
+
+fn render_name(e: Entry, opts: Options, color: bool, icons: bool, classify: bool, show_target: bool) -> str {
+    let raw = if opts.absolute > 0u8 { e.path.clone() } else { e.name.clone() }
+    let shown = if e.kind == 2u64 && opts.absolute == 0u8 {
+        // eza does not quote the name part before an arrow in the common case, but does quote spaces.
+        quote_name(raw, opts.no_quotes)
+    } else if e.kind == 2u64 && opts.absolute > 0u8 {
+        quote_name(raw, opts.no_quotes)
+    } else {
+        quote_name(raw, opts.no_quotes)
+    }
     let code = color_for(e)
-    let colored = if color && !code.is_empty() { paint(s, code, true) } else { s }
-    if e.kind == 2u64 && !e.target.is_empty() {
+    let suffix = if classify { classify_suffix(e) } else { "".clone() }
+    let colored = shown.clone()
+    if icons {
+        if color && !code.is_empty() && e.kind != 2u64 {
+            let base = if code.starts_with("1;") { code[2u64..code.len()].clone() } else { code.clone() }
+            let bold = if code.starts_with("1;") { "\u{1b}[1m" } else { "" }
+            colored = "${ESC}[${base}m${icon_for(e)} ${bold}${shown}${suffix}${ESC}[0m"
+        } else {
+            let s = "${icon_for(e)} ${shown}"
+            colored = if color && !code.is_empty() { paint(s, code, true) } else { s }
+            if !suffix.is_empty() { colored = "${colored}${suffix}" }
+        }
+    } else {
+        colored = if color && !code.is_empty() { paint(shown, code, true) } else { shown }
+        if !suffix.is_empty() { colored = "${colored}${suffix}" }
+    }
+    if show_target && e.kind == 2u64 && !e.target.is_empty() {
         let arrow = if color { paint("->", "1;90", true) } else { "->".clone() }
-        colored = "${colored} ${arrow} ${e.target}"
+        let tcode = if e.target_is_dir { "1;34" } else if e.target_is_exec { "1;32" } else { "" }
+        let target_raw = quote_name(e.target, opts.no_quotes)
+        let target_col = if color && !tcode.is_empty() { paint(target_raw, tcode, true) } else { target_raw }
+        let suffix = if classify && e.target_is_dir { "/" } else if classify && e.target_is_exec { "*" } else { "" }
+        colored = "${colored} ${arrow} ${target_col}${suffix}"
     }
     colored
 }
@@ -970,35 +1053,44 @@ priv fn group_name(e: Entry, groups: Vec<IdName>, opts: Options) -> str {
 priv fn render_long_lines(items: Vec<Entry>, opts: Options, color: bool, icons: bool, classify: bool, now: std.time.Timestamp) -> Vec<str> needs { std.sys.Clock, std.sys.Fs } {
     let users = if opts.no_user { [] } else { load_ids("/etc/passwd") }
     let groups = if opts.group || opts.smart_group { load_ids("/etc/group") } else { [] }
-    let m_ino: u64 = 1u64
-    let m_size: u64 = 1u64
-    let m_links: u64 = 1u64
-    let m_blocks: u64 = 1u64
-    let m_user: u64 = 1u64
-    let m_group: u64 = 1u64
+    let tf = effective_time_fields(opts)
+    let m_ino: u64 = if opts.inode && opts.header { 5u64 } else { 1u64 }
+    let m_oct: u64 = if opts.octal && opts.header { 5u64 } else { 1u64 }
+    let m_perm: u64 = if opts.header { 11u64 } else { 10u64 }
+    let m_links: u64 = if opts.links && opts.header { 5u64 } else { 1u64 }
+    let m_size: u64 = if !opts.no_filesize && opts.header { 4u64 } else { 1u64 }
+    let m_blocks: u64 = if opts.blocks && opts.header { 9u64 } else { 1u64 }
+    let m_user: u64 = if !opts.no_user && opts.header { 4u64 } else { 1u64 }
+    let m_group: u64 = if (opts.group || opts.smart_group) && opts.header { 5u64 } else { 1u64 }
     let m_time: Vec<u64> = []
     if !opts.no_time {
-        let tf = if opts.time_fields.is_empty() { 1u64 } else { opts.time_fields.len() }
         let k: u64 = 0u64
-        while k < tf { m_time.push(1u64); k += 1u64 }
+        while k < tf.len() {
+            let f = tf[k]
+            let hlen = if !opts.header { 1u64 } else if f == 0u8 { 13u64 } else if f == 1u8 { 13u64 } else { 12u64 }
+            m_time.push(hlen)
+            k += 1u64
+        }
     }
-    let lines: Vec<str> = []
     for e in items {
         if opts.inode {
             let s = "${e.inode}"
             if s.len() > m_ino { m_ino = s.len() }
-            lines.push(s)
-        } else { lines.push("".clone()) }
-        if !opts.no_filesize {
-            let s = if e.kind == 1u64 || e.kind == 2u64 { "-".clone() } else { format_size(e.size, opts.binary, opts.bytes) }
-            if s.len() > m_size { m_size = s.len() }
+        }
+        if opts.octal {
+            let s = octal_permissions(e.mode)
+            if s.len() > m_oct { m_oct = s.len() }
         }
         if opts.links {
             let s = "${e.nlink}"
             if s.len() > m_links { m_links = s.len() }
         }
+        if !opts.no_filesize {
+            let s = if e.kind == 1u64 || e.kind == 2u64 { "-".clone() } else { format_size(e.size, opts.binary, opts.bytes) }
+            if s.len() > m_size { m_size = s.len() }
+        }
         if opts.blocks {
-            let s = "${e.blocks * 512i64}"
+            let s = if e.kind == 1u64 || e.kind == 2u64 { "-".clone() } else { format_size(e.blocks * 512i64, opts.binary, opts.bytes) }
             if s.len() > m_blocks { m_blocks = s.len() }
         }
         if !opts.no_user {
@@ -1012,7 +1104,6 @@ priv fn render_long_lines(items: Vec<Entry>, opts: Options, color: bool, icons: 
             if w > m_group { m_group = w }
         }
         if !opts.no_time {
-            let tf = effective_time_fields(opts)
             let k: u64 = 0u64
             while k < tf.len() {
                 let f = tf[k]
@@ -1025,15 +1116,38 @@ priv fn render_long_lines(items: Vec<Entry>, opts: Options, color: bool, icons: 
         }
     }
     let out_lines: Vec<str> = []
-    let idx: u64 = 0u64
+    if opts.header {
+        let h = ""
+        if opts.inode { h = "${h}${pad_left("inode", m_ino)} " }
+        if opts.octal { h = "${h}${pad_right("Octal", m_oct)} " }
+        if !opts.no_permissions { h = "${h}${pad_right("Permissions", m_perm)} " }
+        if opts.links { h = "${h}${pad_left("Links", m_links)} " }
+        if !opts.no_filesize { h = "${h}${pad_left("Size", m_size)} " }
+        if opts.blocks { h = "${h}${pad_right("Blocksize", m_blocks)} " }
+        if !opts.no_user { h = "${h}${pad_right("User", m_user)} " }
+        if opts.group || opts.smart_group { h = "${h}${pad_right("Group", m_group)} " }
+        if !opts.no_time {
+            let k: u64 = 0u64
+            while k < tf.len() {
+                let f = tf[k]
+                let label = if f == 0u8 { "Date Modified" } else if f == 1u8 { "Date Accessed" } else if f == 2u8 { "Date Changed" } else { "Date Created" }
+                h = "${h}${pad_right(label, m_time[k])} "
+                k += 1u64
+            }
+        }
+        h = "${h}Name"
+        out_lines.push(h)
+    }
     for e in items {
         let line = ""
         if opts.inode {
             line = "${line}${pad_left("${e.inode}", m_ino)} "
         }
+        if opts.octal {
+            line = "${line}${pad_right(octal_permissions(e.mode), m_oct)} "
+        }
         if !opts.no_permissions {
-            let s = if opts.octal { octal_permissions(e.mode) } else { format_permissions(e.mode, e.kind) }
-            line = "${line}${s} "
+            line = "${line}${pad_right(format_permissions(e.mode, e.kind), m_perm)} "
         }
         if opts.links {
             line = "${line}${pad_left("${e.nlink}", m_links)} "
@@ -1043,7 +1157,7 @@ priv fn render_long_lines(items: Vec<Entry>, opts: Options, color: bool, icons: 
             line = "${line}${pad_left(s, m_size)} "
         }
         if opts.blocks {
-            let s = "${e.blocks * 512i64}"
+            let s = if e.kind == 1u64 || e.kind == 2u64 { "-".clone() } else { format_size(e.blocks * 512i64, opts.binary, opts.bytes) }
             line = "${line}${pad_left(s, m_blocks)} "
         }
         if !opts.no_user {
@@ -1055,7 +1169,6 @@ priv fn render_long_lines(items: Vec<Entry>, opts: Options, color: bool, icons: 
             line = "${line}${pad_right(s, m_group)} "
         }
         if !opts.no_time {
-            let tf = effective_time_fields(opts)
             let k: u64 = 0u64
             while k < tf.len() {
                 let f = tf[k]
@@ -1065,16 +1178,13 @@ priv fn render_long_lines(items: Vec<Entry>, opts: Options, color: bool, icons: 
                 k += 1u64
             }
         }
-        let name_s = render_name(e, opts, color, icons, classify)
-        line = "${line}${name_s}"
+        line = "${line}${render_name(e, opts, color, icons, classify, true)}"
         out_lines.push(line)
-        idx += 1u64
     }
-    let _ = idx
     out_lines
 }
 
-pub fn grid_columns(widths: Vec<u64>, total_width: u64, gap: u64) -> Vec<u64> {
+pub fn grid_columns(widths: Vec<u64>, total_width: u64, gap: u64, across: bool) -> Vec<u64> {
     let n = widths.len()
     let cols: Vec<u64> = []
     if n == 0u64 { return cols }
@@ -1084,9 +1194,10 @@ pub fn grid_columns(widths: Vec<u64>, total_width: u64, gap: u64) -> Vec<u64> {
         let colw: Vec<u64> = []
         let ci: u64 = 0u64
         while ci < c { colw.push(0u64); ci += 1u64 }
+        let rows = (n + c - 1u64) / c
         let i: u64 = 0u64
         while i < n {
-            let col = i % c
+            let col = if across { i % c } else { i / rows }
             if widths[i] > colw[col] { colw[col] = widths[i] }
             i += 1u64
         }
@@ -1097,7 +1208,9 @@ pub fn grid_columns(widths: Vec<u64>, total_width: u64, gap: u64) -> Vec<u64> {
             if k + 1u64 < c { total += gap }
             k += 1u64
         }
-        if total <= total_width { cols = colw } else { break }
+        if total <= total_width {
+            if (c - 1u64) * rows < n { cols = colw }
+        } else { break }
         if rows == 1u64 && c >= n { break }
         c += 1u64
     }
@@ -1109,11 +1222,11 @@ fn render_grid(items: Vec<Entry>, opts: Options, color: bool, icons: bool, class
     let names: Vec<str> = []
     let widths: Vec<u64> = []
     for e in items {
-        let s = render_name(e, opts, color, icons, classify)
+        let s = render_name(e, opts, color, icons, classify, false)
         names.push(s)
-        widths.push(display_width(render_name(e, opts, false, icons, classify)))
+        widths.push(display_width(render_name(e, opts, false, icons, classify, false)))
     }
-    let cols_widths = grid_columns(widths.clone(), terminal_width(opts), 2u64)
+    let cols_widths = grid_columns(widths.clone(), terminal_width(opts), 2u64, opts.across)
     let cols = cols_widths.len()
     if cols == 0u64 { return "" }
     let n = names.len()
@@ -1126,9 +1239,10 @@ fn render_grid(items: Vec<Entry>, opts: Options, color: bool, icons: bool, class
             let idx = if opts.across { r * cols + c } else { c * rows + r }
             if idx < n {
                 out_s = "${out_s}${names[idx]}"
-                let w = display_width(render_name(items[idx], opts, false, icons, classify))
+                let w = display_width(render_name(items[idx], opts, false, icons, classify, false))
                 let target = cols_widths[c]
-                if c + 1u64 < cols {
+                let next_exists = if opts.across { r * cols + c + 1u64 < n } else { (c + 1u64) * rows + r < n }
+                if c + 1u64 < cols && next_exists {
                     let pad = if target > w { target - w } else { 0u64 } + 2u64
                     let p: u64 = 0u64
                     while p < pad { out_s.push(" "); p += 1u64 }
@@ -1145,7 +1259,7 @@ fn render_grid(items: Vec<Entry>, opts: Options, color: bool, icons: bool, class
 fn render_oneline(items: Vec<Entry>, opts: Options, color: bool, icons: bool, classify: bool) -> str {
     let out_s = ""
     for e in items {
-        out_s = "${out_s}${render_name(e, opts, color, icons, classify)}\n"
+        out_s = "${out_s}${render_name(e, opts, color, icons, classify, true)}\n"
     }
     out_s
 }
@@ -1168,7 +1282,7 @@ fn render_tree(path: str, name: str, opts: Options, depth: u64, prefix: str, is_
     while i < kids.len() {
         let k = kids[i]
         let child_prefix = if depth == 0u64 { "".clone() } else if is_last { "${prefix}    " } else { "${prefix}│   " }
-        let display = render_name(k, opts, color, icons, classify)
+        let display = render_name(k, opts, color, icons, classify, true)
         s = "${s}${render_tree(k.path, display, opts, depth + 1u64, child_prefix, i + 1u64 == kids.len(), color, icons, classify)}"
         i += 1u64
     }
@@ -1210,12 +1324,12 @@ fn run_listing(paths: Vec<str>, opts: Options, color: bool, icons: bool, classif
         if is_dir {
             if opts.tree {
                 if multi { result = "${result}\n" }
-                let ent = read_entry(clean.clone(), basename(clean.clone()), opts)
-                let display = if ent is .Some(e) { render_name(e, opts, color, icons, classify) } else { basename(clean.clone()) }
+                let ent = read_entry(clean.clone(), input.clone(), opts)
+                let display = if ent is .Some(e) { render_name(e, opts, color, icons, classify, true) } else { input.clone() }
                 result = "${result}${render_tree(clean, display, opts, 0u64, "", true, color, icons, classify)}"
             } else if opts.recurse {
-                if multi { result = "${result}\n" }
-                result = "${result}${render_recursive(clean, opts, color, icons, classify, 0u64)}"
+                if multi { result = "${result}\n${clean}:\n" }
+                result = "${result}${render_recursive(clean, opts, color, icons, classify, 0u64, true)}"
             } else {
                 if multi { result = "${result}\n${clean}:\n" }
                 let items = list_entries_for_path(clean, opts, 0u64)
@@ -1239,44 +1353,31 @@ fn render_items(items: Vec<Entry>, opts: Options, color: bool, icons: bool, clas
     if opts.long {
         let lines = render_long_lines(items, opts, color, icons, classify, now)
         let s = ""
-        if opts.header {
-            let header_line = ""
-            if opts.inode { header_line = "${header_line}inode " }
-            if !opts.no_permissions { header_line = "${header_line}Permissions " }
-            if opts.links { header_line = "${header_line}Links " }
-            if !opts.no_filesize { header_line = "${header_line}Size " }
-            if opts.blocks { header_line = "${header_line}Blocks " }
-            if !opts.no_user { header_line = "${header_line}User " }
-            if opts.group || opts.smart_group { header_line = "${header_line}Group " }
-            if !opts.no_time {
-                let tf = effective_time_fields(opts)
-                for f in tf {
-                    let label = if f == 0u8 { "Date Modified" } else if f == 1u8 { "Date Accessed" } else if f == 2u8 { "Date Changed" } else { "Date Created" }
-                    header_line = "${header_line}${label} "
-                }
-            }
-            s = "${header_line}Name\n"
-        }
         for l in lines { s = "${s}${l}\n" }
         return s
     }
     if opts.oneline { return render_oneline(items, opts, color, icons, classify) }
-    let out_grid = render_grid(items, opts, color, icons, classify)
-    if out_grid.is_empty() && items.len() == 0u64 { return "".clone() }
-    out_grid
+    if opts.grid || opts.tty {
+        let out_grid = render_grid(items, opts, color, icons, classify)
+        if out_grid.is_empty() && items.len() == 0u64 { return "".clone() }
+        return out_grid
+    }
+    render_oneline(items, opts, color, icons, classify)
 }
 
-fn render_recursive(dir: str, opts: Options, color: bool, icons: bool, classify: bool, depth: u64) -> str needs { std.sys.Fs, std.os.Libc, std.sys.Clock } {
+fn render_recursive(dir: str, opts: Options, color: bool, icons: bool, classify: bool, depth: u64, suppress_root_header: bool) -> str needs { std.sys.Fs, std.os.Libc, std.sys.Clock } {
     let now = std.sys.Clock.wall()
     let items = list_entries_for_path(dir, opts, depth)
-    let s = "${dir}:\n${render_items(items, opts, color, icons, classify, now)}"
+    let body = render_items(items, opts, color, icons, classify, now)
+    let s = if depth == 0u64 && suppress_root_header { body } else { "${dir}:\n${body}" }
     if opts.level > 0u64 && depth + 1u64 >= opts.level { return s }
+    let next = s
     for e in items {
         if e.kind == 1u64 {
-            s = "${s}\n${render_recursive(e.path, opts, color, icons, classify, depth + 1u64)}"
+            next = "${next}\n${render_recursive(e.path, opts, color, icons, classify, depth + 1u64, false)}"
         }
     }
-    s
+    next
 }
 
 pub fn main() -> u8 needs { std.sys.Host, std.os.Libc } {
@@ -1310,6 +1411,7 @@ pub fn main() -> u8 needs { std.sys.Host, std.os.Libc } {
     }
     if paths.is_empty() { paths.push(".".clone()) }
     let tty = std.sys.Stdio.is_tty(1)
+    opts.tty = tty
     let color = color_on(opts, tty)
     let icons = icons_on(opts, tty)
     let classify = classify_on(opts, tty)

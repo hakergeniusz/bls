@@ -40,8 +40,8 @@ test "permission strings and octal output match eza style" {
     assert format_permissions(0o777u16, 2u64) == "lrwxrwxrwx"
     assert format_permissions(0o4755u16, 0u64) == ".rwsr-xr-x"
     assert format_permissions(0o1777u16, 1u64) == "drwxrwxrwt"
-    assert octal_permissions(0o644u16) == "00644"
-    assert octal_permissions(0o4755u16) == "04755"
+    assert octal_permissions(0o644u16) == "0644"
+    assert octal_permissions(0o4755u16) == "4755"
 }
 
 test "sorting handles size, reverse and directory grouping" {
@@ -73,10 +73,10 @@ test "sorting handles size, reverse and directory grouping" {
 
 test "grid column widths fit the requested width" {
     let widths: Vec<u64> = [3u64, 5u64, 4u64]
-    let cols = grid_columns(widths, 20u64, 2u64)
+    let cols = grid_columns(widths, 20u64, 2u64, false)
     assert cols.len() == 3u64
     assert cols[0u64] == 3u64 && cols[1u64] == 5u64 && cols[2u64] == 4u64
-    let narrow = grid_columns(widths, 8u64, 2u64)
+    let narrow = grid_columns(widths, 8u64, 2u64, false)
     assert narrow.len() == 1u64
 }
 
@@ -85,4 +85,22 @@ test "display width handles ascii, combining marks and wide glyphs" {
     assert display_width("e\u{0301}") == 1u64
     assert display_width("界") == 2u64
     assert display_width("\u{f115}") == 1u64
+}
+
+
+test "shell quoting wraps names with spaces in single quotes" {
+    assert quote_name("alpha.txt", false) == "alpha.txt"
+    assert quote_name("space name.txt", false) == "'space name.txt'"
+    assert quote_name("space name.txt", true) == "space name.txt"
+    assert needs_quote("dir$$name")
+    assert !needs_quote("beta.rs")
+}
+
+test "grid column widths respect across layout" {
+    let widths: Vec<u64> = [8u64, 3u64, 5u64, 2u64, 6u64, 4u64]
+    let down = grid_columns(widths.clone(), 20u64, 2u64, false)
+    let across = grid_columns(widths, 20u64, 2u64, true)
+    assert down.len() >= 2u64
+    assert across.len() >= 2u64
+    assert down[0u64] >= 8u64
 }

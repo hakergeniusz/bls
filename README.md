@@ -33,6 +33,18 @@ blood build --release bls.main -o bls
   absolute paths, Unicode display widths.
 - Paths and stdin (`--stdin`), `--help` and `--version`.
 
+## Differential parity
+
+`tools/parity.sh` compares `bls` against `/usr/bin/eza` (v0.23.5) on a
+generated fixture with `LC_ALL=C TZ=UTC`. The current suite passes **35/35**
+cases byte-for-byte: default/oneline/grid/across/long/tree/recurse views,
+`-a/-A`, `-D/-f`, `-d`, `-I` ignores, sorting/reverse/directory grouping,
+headers, inode/octal/links/size/binary/blocks/group/numeric/time columns,
+time styles (default/iso/long-iso/full-iso), symlink targets, icons, quoting
+and classify suffixes. Colour output also matches byte-for-byte for plain,
+grid, classify and icon listings; long-view metadata colouring (permission
+letters, size/user/date colours) remains a known difference.
+
 ## Known gaps (next milestones)
 
 - Git columns (`--git`, `--git-repos*`), extended attributes, mount details,
@@ -44,9 +56,10 @@ blood build --release bls.main -o bls
 
 ## Tests
 
-`tests/eza_tests.blood` covers path helpers, glob matching, size formatting,
-permissions/octal output, sorting, grid layout and Unicode display widths.
-7/7 tests pass with Blood 0.0.26.
+`tests/bls_tests.blood` covers path helpers, glob matching, size formatting,
+permissions/octal output, sorting, grid layout, quoting and Unicode display
+widths. 9/9 unit tests pass with Blood 0.0.26, and the 35-case differential
+parity script passes against eza 0.23.5.
 
 ## License
 
