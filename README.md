@@ -1,8 +1,11 @@
 # bls
 
 A native [Blood](https://github.com/anomalyco/blood) rewrite of
-[eza](https://github.com/eza-community/eza), started as a clean-room local
-project in the same style as Cruor (the Blood tokei rewrite).
+[eza](https://github.com/eza-community/eza), started as an independent
+black-box local project in the same style as Cruor (the Blood tokei rewrite).
+Upstream eza was cloned only to inspect its README and file layout; its Rust
+sources, theme files, icon tables and tests were not copied. Behaviour was
+checked by black-box CLI differential tests against the installed eza binary.
 
 This is the first milestone: core `ls`/eza listing behavior in Blood with no
 Rust/Cargo dependency. It is not yet a complete eza replacement.
@@ -55,6 +58,15 @@ letters, size/user/date colours) remains a known difference.
 - Cross-platform CI/release automation and Windows/macOS packaging.
 
 ## Tests
+
+## Provenance
+
+This is not a formally audited two-team clean-room. It is an independent Blood
+implementation written from observed CLI behaviour and public command
+semantics; no eza Rust source, assets or theme definitions were included in
+this repository. eza itself is EUPL-1.2; keep this provenance note if the
+project is published so the distinction between behavioural reimplementation
+and copied source stays explicit.
 
 `tests/bls_tests.blood` covers path helpers, glob matching, size formatting,
 permissions/octal output, sorting, grid layout, quoting and Unicode display
