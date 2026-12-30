@@ -19,6 +19,29 @@ touch -d '2026-01-02 03:04:05' "$FIX/alpha.txt" "$FIX/beta.rs" "$FIX/executable.
 ln -s alpha.txt "$FIX/link"
 ln -s missing "$FIX/broken"
 ln -s dir "$FIX/dirlink"
+mkdir -p "$FIX/ttygrid/subdir"
+printf 'grid\n' > "$FIX/ttygrid/alpha.txt"
+printf 'fn main() {}\n' > "$FIX/ttygrid/beta.rs"
+printf 'print(1)\n' > "$FIX/ttygrid/script.py"
+printf '#!/bin/sh\necho hi\n' > "$FIX/ttygrid/run.sh"
+chmod 755 "$FIX/ttygrid/run.sh"
+printf 'img\n' > "$FIX/ttygrid/picture.png"
+printf 'vid\n' > "$FIX/ttygrid/clip.mkv"
+printf 'pdf\n' > "$FIX/ttygrid/doc.pdf"
+printf 'space\n' > "$FIX/ttygrid/space name.txt"
+
+run_tty_case() {
+  name="$1"; shift
+  export LC_ALL=C TZ=UTC
+  eout=$(env -u NO_COLOR TERM=xterm-256color script -qec "stty cols 80 rows 30; $EZA $* $FIX/ttygrid" /dev/null 2>&1 | tr -d '\r'); eec=$?
+  bout=$(env -u NO_COLOR TERM=xterm-256color script -qec "stty cols 80 rows 30; $BLS $* $FIX/ttygrid" /dev/null 2>&1 | tr -d '\r'); bec=$?
+  if [ "$eout" == "$bout" ] && [ "$eec" == "$bec" ]; then
+    echo "PASS $name"
+  else
+    echo "FAIL $name (eza=$eec bls=$bec)"
+    diff -u <(printf '%s\n' "$eout") <(printf '%s\n' "$bout") | head -25
+  fi
+}
 
 run_case() {
   name="$1"; shift
@@ -67,3 +90,7 @@ run_case treat_dirs --color=never -1 -d
 run_case ignore --color=never -1 -I '*.txt'
 run_case all_hidden --color=never -1 -a
 run_case almost_all --color=never -1 -A
+
+# Default TTY behavior: grid layout, terminal width, colors, no icons/classify.
+run_tty_case tty_default
+run_tty_case tty_oneline -1

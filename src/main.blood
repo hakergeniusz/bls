@@ -1,7 +1,11 @@
 /// bls - a native Blood rewrite of eza, started from the core ls feature set.
 namespace bls
 
-const VERSION: str = "0.1.0"
+pub extern service TtyProbe {
+    fn terminal_width() -> i32 = "bls_terminal_width"
+}
+
+const VERSION: str = "0.1.1"
 const ESC: str = "\u{1b}"
 
 pub struct Options {
@@ -18,6 +22,7 @@ pub struct Options {
     pub dereference: bool = false
     pub absolute: u8 = 0u8
     pub color: u8 = 0u8
+    pub color_disabled: bool = false
     pub icons: u8 = 0u8
     pub no_quotes: bool = false
     pub all: u64 = 0u64
@@ -195,6 +200,14 @@ fn parse_when(s: str) -> u8 {
     else { 0u8 }
 }
 
+fn parse_auto_when(s: str) -> u8 {
+    let v = lower_owned(s)
+    if v == "always" || v == "on" || v == "yes" { 1u8 }
+    else if v == "never" || v == "off" || v == "no" { 2u8 }
+    else if v == "auto" { 3u8 }
+    else { 0u8 }
+}
+
 fn parse_time_style(s: str) -> (u8, str) {
     let v = lower_owned(s)
     if v == "default" { return (0u8, "") }
@@ -308,9 +321,9 @@ fn parse_args(args: Vec<str>) -> (Options, u8, str) {
                 }
             }
             if !have { val = "always".clone() }
-            if a.starts_with("--classify") { opts.classify = parse_when(val) }
+            if a.starts_with("--classify") { opts.classify = parse_auto_when(val) }
             else if a.starts_with("--color") { opts.color = parse_when(val) }
-            else if a.starts_with("--icons") { opts.icons = parse_when(val) }
+            else if a.starts_with("--icons") { opts.icons = parse_auto_when(val) }
             else if a.starts_with("--absolute") {
                 let v = lower_owned(val)
                 opts.absolute = if v == "on" || v == "always" { 1u8 } else if v == "follow" { 2u8 } else { 0u8 }
@@ -443,23 +456,26 @@ fn parse_args(args: Vec<str>) -> (Options, u8, str) {
 priv fn color_on(opts: Options, tty: bool) -> bool {
     if opts.color == 1u8 { return true }
     if opts.color == 2u8 { return false }
+    if opts.color_disabled { return false }
     tty
 }
 
 fn wants_icons(opts: Options) -> bool {
-    opts.icons == 1u8 || (opts.icons == 0u8 && opts.tty)
+    opts.icons == 1u8 || (opts.icons == 3u8 && opts.tty)
 }
 
 priv fn icons_on(opts: Options, tty: bool) -> bool {
     if opts.icons == 1u8 { return true }
     if opts.icons == 2u8 { return false }
-    tty
+    if opts.icons == 3u8 { return tty }
+    false
 }
 
 priv fn classify_on(opts: Options, tty: bool) -> bool {
     if opts.classify == 1u8 { return true }
     if opts.classify == 2u8 { return false }
-    tty
+    if opts.classify == 3u8 { return tty }
+    false
 }
 
 priv fn terminal_width(opts: Options) -> u64 {
@@ -875,7 +891,9 @@ fn color_for(e: Entry) -> str {
     if e.executable { return "1;32" }
     let ext = ext_of(e.name)
     if ext == "png" || ext == "jpg" || ext == "jpeg" || ext == "gif" || ext == "svg" || ext == "webp" { return "35" }
+    if ext == "mkv" || ext == "mp4" || ext == "avi" || ext == "mov" || ext == "webm" || ext == "m4v" || ext == "flv" || ext == "wmv" { return "1;35" }
     if ext == "zip" || ext == "gz" || ext == "xz" || ext == "zst" || ext == "tar" || ext == "7z" { return "31" }
+    if ext == "pdf" { return "32" }
     if ext == "rs" || ext == "blood" || ext == "c" || ext == "h" || ext == "py" || ext == "go" || ext == "js" || ext == "ts" { return "1;33" }
     ""
 }
@@ -1234,7 +1252,7 @@ pub fn grid_columns(widths: Vec<u64>, total_width: u64, gap: u64, across: bool) 
         }
         if total <= total_width {
             if (c - 1u64) * rows < n { cols = colw }
-        } else { break }
+        }
         if rows == 1u64 && c >= n { break }
         c += 1u64
     }
@@ -1406,6 +1424,12 @@ fn render_recursive(dir: str, opts: Options, color: bool, icons: bool, classify:
 }
 
 pub fn main() -> u8 needs { std.sys.Host, std.os.Libc } {
+    provide { TtyProbe } {
+        return run_cli()
+    }
+}
+
+priv fn run_cli() -> u8 needs { std.sys.Host, std.os.Libc, TtyProbe } {
     let args = std.os.args()
     let (opts, status, message) = parse_args(args)
     if status == 10u8 {
@@ -1421,10 +1445,14 @@ pub fn main() -> u8 needs { std.sys.Host, std.os.Libc } {
         return status
     }
     if opts.width == 0u64 {
-        let envw = std.sys.Env.var_non_empty("COLUMNS")
-        if envw is .Some(v) {
-            let n = std.num.parse_u64(v) ?? 0u64
-            if n > 0u64 { opts.width = n }
+        let cols = TtyProbe.terminal_width()
+        if cols > 0i32 { opts.width = cols.to_u64() }
+        if opts.width == 0u64 {
+            let envw = std.sys.Env.var_non_empty("COLUMNS")
+            if envw is .Some(v) {
+                let n = std.num.parse_u64(v) ?? 0u64
+                if n > 0u64 { opts.width = n }
+            }
         }
         if opts.width == 0u64 { opts.width = 80u64 }
     }
@@ -1437,6 +1465,7 @@ pub fn main() -> u8 needs { std.sys.Host, std.os.Libc } {
     if paths.is_empty() { paths.push(".".clone()) }
     let tty = std.sys.Stdio.is_tty(1)
     opts.tty = tty
+    if std.sys.Env.var_non_empty("NO_COLOR") is .Some(_) { opts.color_disabled = true }
     let color = color_on(opts, tty)
     let icons = icons_on(opts, tty)
     let classify = classify_on(opts, tty)

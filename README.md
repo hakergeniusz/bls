@@ -29,12 +29,15 @@ curl -fsSL https://raw.githubusercontent.com/hakergeniusz/bls/main/install.sh | 
 
 Downloads the latest release for Linux x86_64/aarch64 or macOS arm64/x86_64,
 verifies its SHA-256 checksum, and installs `bls` to `~/.local/bin`
-(override with `BINDIR=/some/dir`; pin a version with `VERSION=0.1.0`).
+(override with `BINDIR=/some/dir`; pin a version with `VERSION=0.1.1`).
 
 ## Implemented in the first milestone
 
 - Layout: one-line (`-1`), grid (`-G`, `-x`, `--width`), long (`-l`), tree
-  (`-T`, `-L`) and recursive (`-R`) views.
+  (`-T`, `-L`) and recursive (`-R`) views. On a TTY the default is eza's grid
+  layout using the real terminal width via `ioctl`, without icons or classify
+  suffixes unless requested (`--icons=auto|always`, `--classify=auto|always`);
+  `NO_COLOR` disables automatic colors.
 - Filtering: hidden/all (`-a`/`-A`), only dirs/files (`-D`/`-f`), symlink
   filtering, `-I` glob ignores and basic `.gitignore` handling.
 - Sorting: name/Name/.name/.Name, extension, size, modified/changed date,
@@ -49,21 +52,23 @@ verifies its SHA-256 checksum, and installs `bls` to `~/.local/bin`
 ## Differential parity
 
 `tools/parity.sh` compares `bls` against `/usr/bin/eza` (v0.23.5) on a
-generated fixture with `LC_ALL=C TZ=UTC`. The current suite passes **35/35**
+generated fixture with `LC_ALL=C TZ=UTC`. The current suite passes **37/37**
 cases byte-for-byte: default/oneline/grid/across/long/tree/recurse views,
 `-a/-A`, `-D/-f`, `-d`, `-I` ignores, sorting/reverse/directory grouping,
 headers, inode/octal/links/size/binary/blocks/group/numeric/time columns,
 time styles (default/iso/long-iso/full-iso), symlink targets, icons, quoting
-and classify suffixes. Colour output also matches byte-for-byte for plain,
-grid, classify and icon listings; long-view metadata colouring (permission
-letters, size/user/date colours) remains a known difference.
+and classify suffixes, plus two PTY colour cases for eza's default grid and
+oneline TTY output. Colour output also matches byte-for-byte for plain, grid,
+classify and icon listings; long-view metadata colouring (permission letters,
+size/user/date colours) remains a known difference.
 
 ## Known gaps (next milestones)
 
 - Git columns (`--git`, `--git-repos*`), extended attributes, mount details,
   SELinux context and file flags.
-- `--color-scale`, hyperlinks, locale-specific month names, exact eza default
-  theme/icons, grid alignment edge cases and quoting/escaping of odd names.
+- `--color-scale`, hyperlinks, locale-specific month names, symlink target
+  colours for broken/typed links, grid alignment edge cases and
+  quoting/escaping of odd names.
 - Accessed/created timestamp output currently falls back to modified time.
 - Cross-platform CI/release automation and Windows/macOS packaging.
 
@@ -79,9 +84,9 @@ project is published so the distinction between behavioural reimplementation
 and copied source stays explicit.
 
 `tests/bls_tests.blood` covers path helpers, glob matching, size formatting,
-permissions/octal output, sorting, grid layout, quoting and Unicode display
-widths. 14/14 unit tests pass with Blood 0.0.26, and the 35-case differential
-parity script passes against eza 0.23.5.
+permissions/octal output, sorting, grid layout, defaults matching eza,
+quoting and Unicode display widths. 15/15 unit tests pass with Blood 0.0.26,
+and the 37-case differential parity script passes against eza 0.23.5.
 
 ## License
 
