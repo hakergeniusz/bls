@@ -1,6 +1,12 @@
 Package {
     name: "bls"
-    version: "0.1.0"
+    version: "0.1.1"
     entry: "bls.main"
-    ffi: Ffi {}
+    ffi: Ffi {
+        symbols: ["bls_*"]
+        common: Link {
+            c_sources: ["shim/bls_tty.c"]
+            c_flags: ["-std=c23", "-O2", "-ffunction-sections", "-fdata-sections", "-fno-unwind-tables", "-fno-asynchronous-unwind-tables", "-Wall", "-Wextra", "-Werror"]
+        }
+    }
 }

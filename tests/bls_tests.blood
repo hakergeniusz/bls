@@ -167,3 +167,20 @@ test "display width covers combining marks, emoji and controls" {
     assert display_width("a\u{0000}b") == 2u64
     assert display_width("") == 0u64
 }
+
+test "eza default display modes and non-monotonic grid columns" {
+    let (opts, st, _) = parse_args(["src"])
+    assert st == 0u8
+    assert !icons_on(opts, true)
+    assert !classify_on(opts, true)
+    let (auto_opts, st2, _) = parse_args(["--icons=auto", "--classify=auto", "src"])
+    assert st2 == 0u8
+    assert icons_on(auto_opts, true) && !icons_on(auto_opts, false)
+    assert classify_on(auto_opts, true) && !classify_on(auto_opts, false)
+    let (never_opts, st3, _) = parse_args(["--icons=never", "--classify=never", "src"])
+    assert st3 == 0u8
+    assert !icons_on(never_opts, true) && !classify_on(never_opts, true)
+    let widths: Vec<u64> = [30u64, 9u64, 9u64, 3u64, 67u64, 67u64, 67u64, 7u64, 9u64, 9u64, 9u64, 5u64, 6u64, 5u64, 5u64, 29u64, 10u64, 12u64, 5u64, 8u64, 41u64, 14u64, 14u64, 12u64, 13u64, 3u64]
+    let cols = grid_columns(widths, 140u64, 2u64, false)
+    assert cols.len() == 4u64
+}
